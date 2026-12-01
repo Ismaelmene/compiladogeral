@@ -45,6 +45,15 @@ label{font-size:12px;color:var(--mut);display:block;margin-bottom:4px}
 .note{color:var(--mut);font-size:12px}
 .chk{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--txt)}
 .chk input{width:auto}
+.xscroll{overflow-x:auto}
+.mapa th{background:#2b3b31;color:#fff;position:static;white-space:nowrap}
+.mapa th.n,.mapa td.n{text-align:right}
+.mapa .grp td{color:var(--mut);font-size:12px;padding-top:16px;border-bottom:0}
+.mapa .code{color:var(--mut);font-size:11px;margin-right:10px}
+.mapa .tag{font-size:11px;color:var(--mut);border:1px solid var(--line);border-radius:99px;padding:1px 7px;margin-left:8px}
+.mapa tr.sub td{font-weight:700;background:#1c2f23}
+.mapa tr.tot td{font-weight:700;background:#2b3b31;color:#fff}
+.mapanotes{color:var(--mut);font-size:12px;margin:12px 0 0;padding-left:18px}
 </style>
 </head>
 <body>
@@ -73,6 +82,7 @@ label{font-size:12px;color:var(--mut);display:block;margin-bottom:4px}
     <button class="btn sec" id="btnSave" disabled>Salvar no Firebase</button>
     <button class="btn sec" id="btnPdf" disabled>Gerar PDF (filtros atuais)</button>
     <button class="btn sec" id="btnPdfCat" disabled>PDF por categoria</button>
+    <button class="btn sec" id="btnPdfMapa" disabled>PDF Mapa do gado</button>
     <button class="btn sec" id="btnOut">Sair</button>
   </div>
 </header>
@@ -105,21 +115,37 @@ label{font-size:12px;color:var(--mut);display:block;margin-bottom:4px}
             <option value="V">Vazias</option>
             <option value="N">Sem diagnóstico</option>
           </select></div>
-        <div><label>Apartação</label><select id="fApart"></select></div>
+        <div><label>Fase da gestação</label>
+          <select id="fFase">
+            <option value="">Todas</option>
+            <option value="P1">P1 (1 a 3 meses)</option>
+            <option value="P2">P2 (4 a 6 meses)</option>
+            <option value="P3">P3 (7 a 9 meses)</option>
+          </select></div>
         <div><label>Local</label><select id="fLoc"></select></div>
         <div><label>Raça</label><select id="fRaca"></select></div>
         <div><label>Buscar brinco / ID</label><input type="text" id="fQ" placeholder="Ex.: 23P1212"></div>
       </div>
-      <div class="grid fgrid" style="margin-top:14px;align-items:end">
-        <div><label>Idade calculada até (data)</label><input type="date" id="pRef"></div>
-        <label class="chk" style="margin:0 0 8px"><input type="checkbox" id="pLista"> Incluir lista de animais no PDF</label>
+      <div style="margin-top:14px">
+        <label class="chk"><input type="checkbox" id="pLista"> Incluir lista de animais no PDF</label>
       </div>
       <div class="note" style="margin-top:10px" id="srcName"></div>
     </div>
 
     <div class="grid kpis" id="kpis"></div>
-    <div class="card" style="margin-top:16px"><b>Resumo por apartação</b><div class="scroll"><table id="tAp"></table></div></div>
-    <div class="grid two">
+    <div class="card" id="mapaCard" style="margin-top:16px">
+      <b>Mapa do gado</b> <span class="note" id="mapaSub"></span>
+      <div class="grid kpis" id="mapaKpis" style="margin:12px 0"></div>
+      <div class="xscroll"><table class="mapa" id="mapaTab"></table></div>
+      <div style="margin-top:14px;font-size:13px"><b>Como os animais foram contados</b></div>
+      <ul class="mapanotes">
+        <li>Idade em meses na data da posição: ano do brinco antigo (2 primeiros números) e mês de nascimento da coluna Mês.</li>
+        <li>Touro: machos na categoria Touro, em qualquer idade. Vaca matriz: fêmeas acima de 36 meses na categoria Vaca.</li>
+        <li>Local = coluna Local da planilha. Animais com brinco sem ano ficam em "sem idade". Respeita os filtros acima.</li>
+      </ul>
+    </div>
+
+    <div class="grid two" style="margin-top:16px">
       <div class="card"><b>Resumo por categoria</b><div class="scroll"><table id="tCat"></table></div></div>
       <div class="card"><b>Resumo por local</b><div class="scroll"><table id="tLoc"></table></div></div>
     </div>
@@ -224,11 +250,11 @@ function nascIdx(brinco, mes){
   const ano = 2000 + (+m[1]);
   return ano <= new Date().getFullYear() ? ano * 12 + (mm - 1) : null;
 }
-const apartOf = v => { const s = title(String(v ?? "").replace(/\s+/g, " ")); return s === "-" ? "" : s; };
-const today = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0,10); };
-const refDate = () => { const v = $("pRef").value; return v ? new Date(v + "T12:00:00") : new Date(); };
+const sexByCat = c => ({ Bezerro:"M", Garrote:"M", Touro:"M", Bezerra:"F", Novilha:"F", Vaca:"F" }[c] || "");
+function sexOf(raw, cat){ const x = norm(raw); return x.startsWith("f") ? "F" : x.startsWith("m") ? "M" : sexByCat(cat); }
+// idade em meses até hoje
 function recomputeAges(){
-  const d = refDate(), ref = d.getFullYear() * 12 + d.getMonth();
+  const d = new Date(), ref = d.getFullYear() * 12 + d.getMonth();
   animais.forEach(a => { const x = a.n == null ? null : ref - a.n; a.idade = (x !== null && x >= 0) ? x : null; });
 }
 function parseSheet(aoa){
@@ -237,8 +263,7 @@ function parseSheet(aoa){
   const H = aoa[hi].map(norm);
   const col = (...n) => H.findIndex(h => n.includes(h));
   const cId = col("id"), cOld = col("id antigo","brinco"), cCat = col("categoria"), cRaca = col("raca"),
-        cDg = col("dg","diagnostico gestacional","diagnostico"), cIg = col("idade gestacional"), cLoc = col("local","fazenda"),
-        cApart = col("apartacao"), cMes = col("mes");
+        cDg = col("dg","diagnostico gestacional","diagnostico"), cIg = col("idade gestacional"), cLoc = col("local","fazenda"), cMes = col("mes"), cSexo = col("sexo");
   const g = (r, c) => c >= 0 ? r[c] : "";
   const out = [];
   for (let i = hi + 1; i < aoa.length; i++){
@@ -254,8 +279,8 @@ function parseSheet(aoa){
       local: title(g(r,cLoc)) || "—",
       dg, pren: dg === "IATF" || dg === "Touro",
       ig: (dg === "IATF" || dg === "Touro") ? parseIG(g(r,cIg)) : null,
-      apart: apartOf(g(r,cApart)),
       n: nascIdx(g(r,cOld), g(r,cMes)),
+      sexo: sexOf(g(r,cSexo), title(g(r,cCat))),
       idade: null
     });
   }
@@ -272,16 +297,14 @@ $("file").onchange = async e => {
     const aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header:1, defval:"", raw:true });
     fileName = f.name;
     showDash(parseSheet(aoa), fileName);
-    $("btnSave").disabled = false; $("btnPdf").disabled = false; $("btnPdfCat").disabled = false;
+    $("btnSave").disabled = false; $("btnPdf").disabled = false; $("btnPdfCat").disabled = false; $("btnPdfMapa").disabled = false;
   } catch(err){ alert(err.message || err); }
   bt.disabled = false; bt.textContent = "Importar planilha";
 };
 
 // ---------- FILTROS ----------
-const NONE = "__sem";
-const APORD = { P1:1, P2:2, P3:3 };
-const apartCmp = (a,b) => (APORD[a]||9) - (APORD[b]||9) || a.localeCompare(b, "pt-BR", { numeric:true });
-const F = { cats:new Set(), sit:"", apart:"", loc:"", raca:"", q:"" };
+const faseDe = x => x <= 3 ? "P1" : x <= 6 ? "P2" : "P3";
+const F = { cats:new Set(), sit:"", fase:"", loc:"", raca:"", q:"" };
 
 function filtered(){
   const q = norm(F.q);
@@ -295,7 +318,7 @@ function filtered(){
       case "V": if (a.dg !== "Vazia") return false; break;
       case "N": if (a.dg) return false; break;
     }
-    if (F.apart && (F.apart === NONE ? a.apart : a.apart !== F.apart)) return false;
+    if (F.fase && (!a.pren || a.ig === null || faseDe(a.ig) !== F.fase)) return false;
     if (F.loc && a.local !== F.loc) return false;
     if (F.raca && a.raca !== F.raca) return false;
     if (q && !norm(a.brinco).includes(q) && a.id !== F.q.trim()) return false;
@@ -306,7 +329,7 @@ function filterText(){
   const p = [], sit = { D:"Diagnosticadas", P:"Prenhes", I:"Prenhes IATF", T:"Prenhes Touro", V:"Vazias", N:"Sem diagnóstico" };
   if (F.cats.size) p.push("Categorias: " + [...F.cats].join(", "));
   if (F.sit) p.push("Situação: " + sit[F.sit]);
-  if (F.apart) p.push("Apartação: " + (F.apart === NONE ? "Sem apartação" : F.apart));
+  if (F.fase) p.push("Fase: " + F.fase);
   if (F.loc) p.push("Local: " + F.loc);
   if (F.raca) p.push("Raça: " + F.raca);
   if (F.q) p.push("Busca: " + F.q);
@@ -330,27 +353,22 @@ function fillSelect(id, label, values){
   $(id).innerHTML = `<option value="">${label}</option>` + values.map(v => `<option>${esc(v)}</option>`).join("");
 }
 function resetFilters(){
-  Object.assign(F, { cats:new Set(), sit:"", apart:"", loc:"", raca:"", q:"" });
-  $("fSit").value = ""; $("fQ").value = "";
-  const aps = [...new Set(animais.map(a=>a.apart).filter(Boolean))].sort(apartCmp);
-  $("fApart").innerHTML = '<option value="">Todas</option>' + aps.map(v => `<option>${esc(v)}</option>`).join("") +
-    (animais.some(a=>!a.apart) ? `<option value="${NONE}">Sem apartação</option>` : "");
+  Object.assign(F, { cats:new Set(), sit:"", fase:"", loc:"", raca:"", q:"" });
+  $("fSit").value = ""; $("fFase").value = ""; $("fQ").value = "";
   fillSelect("fLoc", "Todos", [...new Set(animais.map(a=>a.local))].sort());
   fillSelect("fRaca", "Todas", [...new Set(animais.map(a=>a.raca))].sort());
   buildChips();
 }
-[["fSit","sit"],["fApart","apart"],["fLoc","loc"],["fRaca","raca"],["fQ","q"]].forEach(([id,k]) => {
+[["fSit","sit"],["fFase","fase"],["fLoc","loc"],["fRaca","raca"],["fQ","q"]].forEach(([id,k]) => {
   $(id).addEventListener(id === "fQ" ? "input" : "change", e => { F[k] = e.target.value; render(); });
 });
 $("btnClear").onclick = () => { resetFilters(); render(); };
-$("pRef").addEventListener("change", () => { recomputeAges(); render(); });
 
 // ---------- DASHBOARD ----------
 function showDash(list, name){
   animais = list;
   $("dash").classList.remove("hide");
   $("srcName").textContent = name ? "Origem: " + name : "";
-  if (!$("pRef").value) $("pRef").value = today();
   recomputeAges(); resetFilters(); render();
 }
 function stats(list){
@@ -361,34 +379,89 @@ function stats(list){
   const ids = list.filter(a=>a.idade!==null).map(a=>a.idade);
   const idadeMedia = ids.length ? ids.reduce((s,x)=>s+x,0)/ids.length : null;
   const fases = { P1:0, P2:0, P3:0 };
-  list.forEach(a => { if (a.apart in fases) fases[a.apart]++; });
+  igs.forEach(x => { fases[faseDe(x)]++; });
   return { total:list.length, diag:diag.length, pren:pren.length, iatf, touro, vaz:diag.length-pren.length,
     taxa: diag.length ? pren.length/diag.length*100 : 0, media, idadeMedia, fases };
 }
-// all=true: conta todos os animais do grupo (usado na apartação); senão só os diagnosticados
-function resumo(list, key, all = false){
-  const m = {}, SEM = key === "apart" ? "Sem apartação" : "—";
+function resumo(list, key){
+  const m = {};
   list.forEach(a => {
-    if (!all && !a.dg) return;
-    const k = a[key] || SEM;
-    const o = m[k] || (m[k] = {n:0,d:0,i:0,t:0,v:0,is:0,ic:0});
-    o.n++;
+    if (!a.dg) return;
+    const k = a[key] || "—";
+    const o = m[k] || (m[k] = {d:0,i:0,t:0,v:0,is:0,ic:0});
+    o.d++;
     if (a.idade !== null) { o.is += a.idade; o.ic++; }
-    if (a.dg) { o.d++; a.pren ? (a.dg==="IATF" ? o.i++ : o.t++) : o.v++; }
+    a.pren ? (a.dg==="IATF" ? o.i++ : o.t++) : o.v++;
   });
-  const row = (name, o) => [name, ...(all ? [o.n] : []), o.d, o.i+o.t, o.i, o.t, o.v,
-    o.d ? ((o.i+o.t)/o.d*100).toFixed(1)+"%" : "—", o.ic ? (o.is/o.ic).toFixed(1) : "—"];
-  const cmp = key === "apart"
-    ? (a,b) => (a[0]===SEM) - (b[0]===SEM) || apartCmp(a[0], b[0])
-    : (a,b) => a[0].localeCompare(b[0], "pt-BR");
-  const rows = Object.entries(m).sort(cmp).map(([n,o]) => row(n,o));
-  const t = Object.values(m).reduce((s,o)=>({n:s.n+o.n,d:s.d+o.d,i:s.i+o.i,t:s.t+o.t,v:s.v+o.v,is:s.is+o.is,ic:s.ic+o.ic}),{n:0,d:0,i:0,t:0,v:0,is:0,ic:0});
+  const row = (n,o) => [n, o.d, o.i+o.t, o.i, o.t, o.v, (o.d ? (o.i+o.t)/o.d*100 : 0).toFixed(1)+"%", o.ic ? (o.is/o.ic).toFixed(1) : "—"];
+  const rows = Object.entries(m).sort((a,b)=>a[0].localeCompare(b[0], "pt-BR")).map(([n,o])=>row(n,o));
+  const t = Object.values(m).reduce((s,o)=>({d:s.d+o.d,i:s.i+o.i,t:s.t+o.t,v:s.v+o.v,is:s.is+o.is,ic:s.ic+o.ic}),{d:0,i:0,t:0,v:0,is:0,ic:0});
   if (rows.length > 1) rows.push(row("Total", t));
   return rows;
 }
-const resHead = (label, all = false) => [label, ...(all ? ["Animais"] : []), "Diagnosticadas","Prenhes","IATF","Touro","Vazias","% Prenhez","Idade média (meses)"];
+const RES_HEAD = ["","Diagnosticadas","Prenhes","IATF","Touro","Vazias","% Prenhez","Idade média (meses)"];
 const htmlTable = (head, rows) => "<tr>" + head.map(h=>`<th>${h}</th>`).join("") + "</tr>" +
   (rows.length ? rows.map(r=>"<tr>"+r.map(c=>`<td>${esc(c)}</td>`).join("")+"</tr>").join("") : `<tr><td colspan="${head.length}">Sem dados</td></tr>`);
+
+// ---------- MAPA DO GADO (era x sexo x local) ----------
+const MATRIZ = new Set(["Vaca","Multípara","Primípara","Solteira"]);
+const ERAS_M = [["M01","Macho abaixo de 8 meses"],["M02","Macho 8 a 12 meses"],["M03","Macho 13 a 24 meses"],["M04","Macho 25 a 36 meses"],["M05","Macho + 36 meses"],["M06","Touro","pela categoria"]];
+const ERAS_F = [["F01","Fêmea abaixo de 8 meses"],["F02","Fêmea 8 a 12 meses"],["F03","Fêmea 13 a 24 meses"],["F04","Fêmea 25 a 36 meses"],["F05","Vaca matriz + 36 meses","pela categoria"],["F06","Fêmea + 36 meses"]];
+const faixaIdade = m => m < 8 ? 0 : m <= 12 ? 1 : m <= 24 ? 2 : m <= 36 ? 3 : 4;
+function eraOf(a){
+  if (a.sexo === "M") {
+    if (a.cat === "Touro") return "M06";
+    return a.idade === null ? "M--" : ["M01","M02","M03","M04","M05"][faixaIdade(a.idade)];
+  }
+  if (a.sexo === "F") {
+    if (a.idade === null) return "F--";
+    if (a.idade > 36) return MATRIZ.has(a.cat) ? "F05" : "F06";
+    return ["F01","F02","F03","F04"][faixaIdade(a.idade)];
+  }
+  return "X--";
+}
+const nBR = n => n.toLocaleString("pt-BR");
+const pBR = p => p.toLocaleString("pt-BR", { minimumFractionDigits:1, maximumFractionDigits:1 }) + "%";
+function mapaData(list){
+  const locais = [...new Set(list.map(a=>a.local))].sort((a,b)=>a.localeCompare(b,"pt-BR"));
+  const N = list.length, tally = {};
+  list.forEach(a => { const e = eraOf(a), t = tally[e] || (tally[e] = {}); t[a.local] = (t[a.local] || 0) + 1; });
+  const mk = (code, label, tag) => {
+    const t = tally[code] || {}, cells = locais.map(l => t[l] || 0), total = cells.reduce((s,x)=>s+x,0);
+    return { code, label, tag, cells, total, pct: N ? total/N*100 : 0 };
+  };
+  const sum = (label, rows) => {
+    const cells = locais.map((_,i) => rows.reduce((s,r)=>s+r.cells[i],0)), total = cells.reduce((s,x)=>s+x,0);
+    return { label, cells, total, pct: N ? total/N*100 : 0 };
+  };
+  const M = [...ERAS_M.map(([c,l,t]) => mk(c,l,t)), mk("M--","Macho sem idade (brinco sem ano)")].filter(r => r.code !== "M--" || r.total > 0);
+  const F = [...ERAS_F.map(([c,l,t]) => mk(c,l,t)), mk("F--","Fêmea sem idade (brinco sem ano)")].filter(r => r.code !== "F--" || r.total > 0);
+  const X = mk("X--","Sem sexo informado");
+  const machos = sum("Total de machos", M), femeas = sum("Total de fêmeas", F);
+  const rebanho = sum("Rebanho", [machos, femeas, ...(X.total > 0 ? [X] : [])]);
+  const get = c => (c[0] === "M" ? M : F).find(r => r.code === c)?.total || 0;
+  return { locais, M, F, X: X.total > 0 ? X : null, machos, femeas, rebanho, N, matriz:get("F05"), abaixo8:get("M01") + get("F01") };
+}
+function renderMapa(list){
+  const d = mapaData(list), nc = d.locais.length + 3;
+  $("mapaSub").textContent = "Animais por era e sexo em cada local · posição em " + fmt(new Date());
+  const k = (l, v, sub) => `<div class="kpi"><span>${l}</span><b>${v}</b><div class="note">${sub}</div></div>`;
+  $("mapaKpis").innerHTML =
+    k("Rebanho", nBR(d.N), "cabeças") +
+    k("Machos", nBR(d.machos.total), pBR(d.machos.pct) + " do rebanho") +
+    k("Fêmeas", nBR(d.femeas.total), pBR(d.femeas.pct) + " do rebanho") +
+    k("Vacas matrizes", nBR(d.matriz), (d.femeas.total ? pBR(d.matriz / d.femeas.total * 100) : "—") + " das fêmeas") +
+    k("Abaixo de 8 meses", nBR(d.abaixo8), "bezerros e bezerras");
+  const row = r => `<tr><td>${/--/.test(r.code) ? "" : `<span class="code">${r.code}</span>`}${esc(r.label)}${r.tag ? `<span class="tag">${r.tag}</span>` : ""}</td>` +
+    r.cells.map(c => `<td class="n">${c ? nBR(c) : ""}</td>`).join("") + `<td class="n">${nBR(r.total)}</td><td class="n">${pBR(r.pct)}</td></tr>`;
+  const tot = (r, cls) => `<tr class="${cls}"><td>${r.label}</td>` + r.cells.map(c => `<td class="n">${c ? nBR(c) : "–"}</td>`).join("") +
+    `<td class="n">${r.total ? nBR(r.total) : "–"}</td><td class="n">${pBR(r.pct)}</td></tr>`;
+  const grp = t => `<tr class="grp"><td colspan="${nc}">${t}</td></tr>`;
+  $("mapaTab").innerHTML = `<tr><th>Era</th>${d.locais.map(l => `<th class="n">${esc(l)}</th>`).join("")}<th class="n">Total</th><th class="n">%</th></tr>` +
+    grp("Machos") + d.M.map(r => row(r)).join("") + tot(d.machos, "sub") +
+    grp("Fêmeas") + d.F.map(r => row(r)).join("") + tot(d.femeas, "sub") +
+    (d.X ? row(d.X) : "") + tot(d.rebanho, "tot");
+}
 
 function render(){
   const list = filtered(), s = stats(list);
@@ -401,17 +474,18 @@ function render(){
     ["Idade média", s.idadeMedia === null ? "—" : s.idadeMedia.toFixed(1)+" meses"]
   ].map(([l,v])=>`<div class="kpi"><span>${l}</span><b>${v}</b></div>`).join("");
 
-  $("tAp").innerHTML = htmlTable(resHead("Apartação", true), resumo(list, "apart", true));
-  $("tCat").innerHTML = htmlTable(resHead("Categoria"), resumo(list, "cat"));
-  $("tLoc").innerHTML = htmlTable(resHead("Local"), resumo(list, "local"));
+  $("tCat").innerHTML = htmlTable(["Categoria",...RES_HEAD.slice(1)], resumo(list,"cat"));
+  $("tLoc").innerHTML = htmlTable(["Local",...RES_HEAD.slice(1)], resumo(list,"local"));
+
+  renderMapa(list);
 
   const rank = a => a.pren ? 0 : a.dg ? 1 : 2;
   const sorted = [...list].sort((a,b) => rank(a)-rank(b) || (b.ig||0)-(a.ig||0));
   const LIM = 300;
   $("tAniNote").textContent = sorted.length > LIM ? `(mostrando ${LIM} de ${sorted.length}; use os filtros para refinar)` : "";
   const pill = a => a.dg === "Vazia" ? '<span class="pill p-bad">Vazia</span>' : a.pren ? `<span class="pill p-ok">Prenhe ${a.dg}</span>` : '<span class="pill p-mut">—</span>';
-  $("tAni").innerHTML = "<tr><th>ID</th><th>Brinco</th><th>Categoria</th><th>Raça</th><th>Local</th><th>Apartação</th><th>Diagnóstico</th><th>Gestação (meses)</th><th>Idade (meses)</th></tr>" +
-    sorted.slice(0, LIM).map(a=>`<tr><td>${esc(a.id)}</td><td>${esc(a.brinco)}</td><td>${esc(a.cat)}</td><td>${esc(a.raca)}</td><td>${esc(a.local)}</td><td>${esc(a.apart)}</td><td>${pill(a)}</td><td>${a.ig ?? ""}</td><td>${a.idade ?? ""}</td></tr>`).join("");
+  $("tAni").innerHTML = "<tr><th>ID</th><th>Brinco</th><th>Categoria</th><th>Raça</th><th>Local</th><th>Diagnóstico</th><th>Gestação (meses)</th><th>Idade (meses)</th></tr>" +
+    sorted.slice(0, LIM).map(a=>`<tr><td>${esc(a.id)}</td><td>${esc(a.brinco)}</td><td>${esc(a.cat)}</td><td>${esc(a.raca)}</td><td>${esc(a.local)}</td><td>${pill(a)}</td><td>${a.ig ?? ""}</td><td>${a.idade ?? ""}</td></tr>`).join("");
 }
 
 // ---------- FIREBASE ----------
@@ -428,7 +502,7 @@ $("btnSave").onclick = async () => {
     b.set(impRef, { arquivo:fileName, criadoEm:serverTimestamp(), total:s.total, diagnosticadas:s.diag,
       prenhes:s.pren, vazias:s.vaz, lotes:n });
     for (let i = 0; i < n; i++) {
-      const items = animais.slice(i*CHUNK, (i+1)*CHUNK).map(a => ({ i:a.id, b:a.brinco, c:a.cat, r:a.raca, l:a.local, d:a.dg, g:a.ig, a:a.apart, n:a.n }));
+      const items = animais.slice(i*CHUNK, (i+1)*CHUNK).map(a => ({ i:a.id, b:a.brinco, c:a.cat, r:a.raca, l:a.local, d:a.dg, g:a.ig, n:a.n, s:a.sexo }));
       b.set(doc(impRef, "lotes", String(i).padStart(3,"0")), { animais:items });
     }
     await b.commit();
@@ -452,10 +526,10 @@ async function loadHist(){
           const ls = await getDocs(collection(db,"importacoes",d.id,"lotes"));
           const docs = ls.docs.sort((a,b)=>a.id.localeCompare(b.id));
           const list = docs.flatMap(z => z.data().animais.map(a => ({
-            id:a.i, brinco:a.b, cat:a.c, raca:a.r, local:a.l, dg:a.d, pren:a.d==="IATF"||a.d==="Touro", ig:a.g ?? null, apart:a.a ?? "", n:a.n ?? null, idade:null })));
+            id:a.i, brinco:a.b, cat:a.c, raca:a.r, local:a.l, dg:a.d, pren:a.d==="IATF"||a.d==="Touro", ig:a.g ?? null, n:a.n ?? null, sexo:a.s || sexByCat(a.c), idade:null })));
           fileName = x.arquivo || "";
           showDash(list, fileName);
-          $("btnPdf").disabled = false; $("btnPdfCat").disabled = false; $("btnSave").disabled = true;
+          $("btnPdf").disabled = false; $("btnPdfCat").disabled = false; $("btnPdfMapa").disabled = false; $("btnSave").disabled = true;
         } catch(e){ alert("Erro ao abrir: " + e.message); }
         bt.disabled = false;
       };
@@ -488,13 +562,12 @@ function addSection(pdf, list, ttl, sub, first, opts = {}){
   const lines = pdf.splitTextToSize(sub, W - 28); pdf.text(lines, 14, 22);
   pdf.setTextColor(0);
   let y = kpiTables(pdf, 22 + lines.length * 4 + 2, s) + 10;
-  y = block(pdf, y, "Resumo por apartação", resHead("Apartação", true), resumo(list, "apart", true));
-  if (opts.cat) y = block(pdf, y, "Resumo por categoria", resHead("Categoria"), resumo(list, "cat"));
-  y = block(pdf, y, "Resumo por local", resHead("Local"), resumo(list, "local"));
+  if (opts.cat) y = block(pdf, y, "Resumo por categoria", ["Categoria",...RES_HEAD.slice(1)], resumo(list,"cat"));
+  y = block(pdf, y, "Resumo por local", ["Local",...RES_HEAD.slice(1)], resumo(list,"local"));
   if (opts.lista) {
     const pr = list.filter(a=>a.pren).sort((a,b)=>(b.ig||0)-(a.ig||0));
-    block(pdf, y, "Animais prenhes — " + ttl, ["ID","Brinco","Categoria","Local","Apartação","Diagnóstico","Gestação (meses)","Idade (meses)"],
-      pr.map(a=>[a.id, a.brinco, a.cat, a.local, a.apart, a.dg, a.ig ?? "", a.idade ?? ""]), { styles:{ fontSize:8 } });
+    block(pdf, y, "Animais prenhes — " + ttl, ["ID","Brinco","Categoria","Local","Diagnóstico","Gestação (meses)","Idade (meses)"],
+      pr.map(a=>[a.id, a.brinco, a.cat, a.local, a.dg, a.ig ?? "", a.idade ?? ""]), { styles:{ fontSize:8 } });
   }
 }
 function pageNumbers(pdf){
@@ -505,7 +578,7 @@ function pageNumbers(pdf){
     pdf.text(`Página ${i}/${n}`, W-14, H-8, { align:"right" });
   }
 }
-const subtitle = () => `${fileName ? "Origem: " + fileName + " · " : ""}Gerado em ${new Date().toLocaleDateString("pt-BR")} · Idade calculada até ${fmt(refDate())}\n${filterText()}`;
+const subtitle = () => `${fileName ? "Origem: " + fileName + " · " : ""}Gerado em ${new Date().toLocaleDateString("pt-BR")}\n${filterText()}`;
 
 $("btnPdf").onclick = () => {
   const list = filtered();
@@ -526,6 +599,46 @@ $("btnPdfCat").onclick = () => {
   cats.forEach(c => addSection(pdf, list.filter(a=>a.cat===c), "Categoria: " + c, subtitle(), false, { lista }));
   pageNumbers(pdf);
   pdf.save("compilado-prenhez-por-categoria.pdf");
+};
+$("btnPdfMapa").onclick = () => {
+  const list = filtered();
+  if (!list.length) return alert("Nenhum animal nos filtros atuais.");
+  const d = mapaData(list);
+  const pdf = new window.jspdf.jsPDF({ orientation:"landscape", unit:"mm", format:"a4" });
+  const W = pdf.internal.pageSize.getWidth(), H = pdf.internal.pageSize.getHeight();
+  pdf.setFontSize(18); pdf.setTextColor(0); pdf.text("Mapa do gado", 14, 16);
+  pdf.setFontSize(9); pdf.setTextColor(110);
+  const sub = `Animais por era e sexo em cada local · posição em ${fmt(new Date())}${fileName ? " · Origem: " + fileName : ""}\n${filterText()}`;
+  const lines = pdf.splitTextToSize(sub, W - 28); pdf.text(lines, 14, 22);
+  pdf.setTextColor(0);
+  pdf.autoTable({ startY:22 + lines.length * 4 + 2, styles:{ fontSize:9 }, headStyles:{ fillColor:GREEN },
+    head:[["Rebanho","Machos","Fêmeas","Vacas matrizes","Abaixo de 8 meses"]],
+    body:[[`${nBR(d.N)} cabeças`, `${nBR(d.machos.total)} (${pBR(d.machos.pct)} do rebanho)`, `${nBR(d.femeas.total)} (${pBR(d.femeas.pct)} do rebanho)`,
+      `${nBR(d.matriz)} (${d.femeas.total ? pBR(d.matriz / d.femeas.total * 100) : "—"} das fêmeas)`, `${nBR(d.abaixo8)} bezerros e bezerras`]] });
+  const nc = d.locais.length + 3, body = [];
+  const grp = t => body.push([{ content:t, colSpan:nc, styles:{ fontStyle:"bold", textColor:[90,90,90], fillColor:[240,240,240] } }]);
+  const row = r => body.push([`${/--/.test(r.code) ? "" : r.code + "   "}${r.label}${r.tag ? "  (" + r.tag + ")" : ""}`,
+    ...r.cells.map(c => c ? nBR(c) : ""), nBR(r.total), pBR(r.pct)]);
+  const tot = (r, fill, color) => body.push([r.label, ...r.cells.map(c => c ? nBR(c) : "–"), r.total ? nBR(r.total) : "–", pBR(r.pct)]
+    .map(c => ({ content:c, styles:{ fontStyle:"bold", fillColor:fill, textColor:color } })));
+  grp("Machos"); d.M.forEach(row); tot(d.machos, [225,235,228], 0);
+  grp("Fêmeas"); d.F.forEach(row); tot(d.femeas, [225,235,228], 0);
+  if (d.X) row(d.X);
+  tot(d.rebanho, GREEN, 255);
+  const cs = {}; for (let i = 1; i < nc; i++) cs[i] = { halign:"right" };
+  pdf.autoTable({ startY:pdf.lastAutoTable.finalY + 6, head:[["Era", ...d.locais, "Total", "%"]], body,
+    headStyles:{ fillColor:GREEN }, columnStyles:cs, styles:{ fontSize:8, cellPadding:1 },
+    didParseCell: h => { if (h.section === "head" && h.column.index > 0) h.cell.styles.halign = "right"; } });
+  let y = pdf.lastAutoTable.finalY + 7;
+  if (y > H - 32) { pdf.addPage(); y = 16; }
+  pdf.setFontSize(9); pdf.setTextColor(60); pdf.text("Como os animais foram contados", 14, y);
+  pdf.setFontSize(8); pdf.setTextColor(110);
+  [ "Idade em meses na data da posição: ano do brinco antigo (2 primeiros números) e mês de nascimento da coluna Mês.",
+    "Touro: machos na categoria Touro, em qualquer idade. Vaca matriz: fêmeas acima de 36 meses na categoria Vaca.",
+    "Local = coluna Local da planilha. Animais com brinco sem ano ficam em \"sem idade\"."
+  ].forEach((t,i) => pdf.text("• " + t, 14, y + 5 + i * 4.5));
+  pageNumbers(pdf);
+  pdf.save("mapa-do-gado.pdf");
 };
 </script>
 </body>
