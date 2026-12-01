@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Compilado de Prenhez</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 <style>
@@ -124,7 +125,8 @@ label{font-size:12px;color:var(--mut);display:block;margin-bottom:4px}
         <div><label>Raça</label><select id="fRaca"></select></div>
         <div><label>Buscar brinco / ID</label><input type="text" id="fQ" placeholder="Ex.: 23P1212"></div>
       </div>
-      <div style="margin-top:14px">
+      <div class="row" style="margin-top:14px;gap:22px">
+        <label class="chk"><input type="checkbox" id="pGraf"> Incluir gráficos no PDF</label>
         <label class="chk"><input type="checkbox" id="pLista"> Incluir lista de animais no PDF</label>
       </div>
       <div class="note" style="margin-top:10px" id="srcName"></div>
@@ -376,10 +378,29 @@ function stats(list){
   const media = igs.length ? igs.reduce((s,x)=>s+x,0)/igs.length : 0;
   const ids = list.filter(a=>a.idade!==null).map(a=>a.idade);
   const idadeMedia = ids.length ? ids.reduce((s,x)=>s+x,0)/ids.length : null;
-  const fases = { P1:0, P2:0, P3:0 };
-  igs.forEach(x => { fases[faseDe(x)]++; });
+  const fases = { P1:0, P2:0, P3:0 }, igHist = Array(9).fill(0);
+  igs.forEach(x => { fases[faseDe(x)]++; if (x >= 1 && x <= 9) igHist[x-1]++; });
+  const grp = key => { const m = {}; diag.forEach(a => { const k = a[key] || "—"; const o = m[k] || (m[k] = {i:0,t:0,v:0}); a.pren ? (a.dg==="IATF" ? o.i++ : o.t++) : o.v++; }); return m; };
   return { total:list.length, diag:diag.length, pren:pren.length, iatf, touro, vaz:diag.length-pren.length,
-    taxa: diag.length ? pren.length/diag.length*100 : 0, media, idadeMedia, fases };
+    taxa: diag.length ? pren.length/diag.length*100 : 0, media, idadeMedia, fases, igHist, cat:grp("cat"), loc:grp("local") };
+}
+function stacked(map){
+  const names = Object.keys(map).filter(k => map[k].i + map[k].t + map[k].v > 0).sort();
+  return { labels:names, datasets:[
+    { label:"Prenhe IATF",  data:names.map(n=>map[n].i), backgroundColor:"#4c9fe0" },
+    { label:"Prenhe Touro", data:names.map(n=>map[n].t), backgroundColor:"#4cc27a" },
+    { label:"Vazia",        data:names.map(n=>map[n].v), backgroundColor:"#e06a5a" } ] };
+}
+function makeChart(canvas, kind, s, base, plugins = []){
+  const noLeg = { ...base, plugins:{ legend:{ display:false } } };
+  const stk = { ...base, scales:{ x:{stacked:true}, y:{stacked:true} } };
+  if (kind === "c1") return new Chart(canvas, { type:"doughnut", plugins, options:base,
+    data:{ labels:["Prenhe IATF","Prenhe Touro","Vazia"], datasets:[{ data:[s.iatf,s.touro,s.vaz], backgroundColor:["#4c9fe0","#4cc27a","#e06a5a"] }] } });
+  if (kind === "c3") return new Chart(canvas, { type:"bar", plugins, options:noLeg,
+    data:{ labels:s.igHist.map((_,i)=>(i+1)+(i?" meses":" mês")), datasets:[{ label:"Vacas", data:s.igHist,
+      backgroundColor:s.igHist.map((_,i)=> i<3 ? "#e0d041" : i<6 ? "#e0a341" : "#e06a41") }] } });
+  if (kind === "c4") return new Chart(canvas, { type:"bar", plugins, options:stk, data:stacked(s.cat) });
+  return new Chart(canvas, { type:"bar", plugins, options:stk, data:stacked(s.loc) });
 }
 function resumo(list, key){
   const m = {};
@@ -537,6 +558,21 @@ async function loadHist(){
 }
 
 // ---------- PDF ----------
+// gráficos desenhados fora da tela, com fundo branco, para qualquer lista de animais
+function chartImgs(list, kinds, wide){
+  const s = stats(list), out = {};
+  const prev = Chart.defaults.color; Chart.defaults.color = "#222";
+  const bg = { id:"bg", beforeDraw(c){ const x=c.ctx; x.save(); x.globalCompositeOperation="destination-over"; x.fillStyle="#fff"; x.fillRect(0,0,c.width,c.height); x.restore(); } };
+  kinds.forEach(k => {
+    const cv = document.createElement("canvas");
+    cv.width = k === wide ? 1320 : 640; cv.height = 420;
+    const ch = makeChart(cv, k, s, { responsive:false, animation:false, devicePixelRatio:1 }, [bg]);
+    out[k] = cv.toDataURL("image/png"); ch.destroy();
+  });
+  Chart.defaults.color = prev;
+  return out;
+}
+const PDF_TITLES = { c1:"Diagnóstico gestacional", c3:"Idade gestacional (meses)", c4:"Prenhez por categoria", c5:"Prenhez por local" };
 const GREEN = [30,110,70];
 
 function kpiTables(pdf, y, s){
@@ -552,6 +588,19 @@ function block(pdf, y, ttl, head, body, extra = {}){
   pdf.autoTable({ startY:y + 3, head:[head], body, headStyles:{ fillColor:GREEN }, ...extra });
   return pdf.lastAutoTable.finalY + 10;
 }
+function graficos(pdf, list, y, kinds, wide){
+  const W = pdf.internal.pageSize.getWidth();
+  const imgs = chartImgs(list, kinds, wide);
+  const w = (W - 28 - 6) / 2, h = 58;
+  kinds.forEach((k,i) => {
+    const full = k === wide;
+    const cx = full ? 14 : 14 + (i % 2) * (w + 6);
+    const cy = y + Math.floor(i / 2) * (h + 10);
+    pdf.setFontSize(10); pdf.setTextColor(0); pdf.text(PDF_TITLES[k], cx, cy);
+    pdf.addImage(imgs[k], "PNG", cx, cy + 2, full ? W - 28 : w, h);
+  });
+  return y + Math.ceil(kinds.length / 2) * (h + 10) + 2;
+}
 function addSection(pdf, list, ttl, sub, first, opts = {}){
   if (!first) pdf.addPage("a4", "portrait");
   const s = stats(list), W = pdf.internal.pageSize.getWidth();
@@ -560,6 +609,7 @@ function addSection(pdf, list, ttl, sub, first, opts = {}){
   const lines = pdf.splitTextToSize(sub, W - 28); pdf.text(lines, 14, 22);
   pdf.setTextColor(0);
   let y = kpiTables(pdf, 22 + lines.length * 4 + 2, s) + 10;
+  if (opts.graf) y = graficos(pdf, list, y, opts.graf, opts.wide);
   if (opts.cat) y = block(pdf, y, "Resumo por categoria", ["Categoria",...RES_HEAD.slice(1)], resumo(list,"cat"));
   y = block(pdf, y, "Resumo por local", ["Local",...RES_HEAD.slice(1)], resumo(list,"local"));
   if (opts.lista) {
@@ -622,12 +672,12 @@ $("btnPdf").onclick = () => {
   const list = filtered();
   if (!list.length) return alert("Nenhum animal nos filtros atuais.");
   const pdf = new window.jspdf.jsPDF({ orientation:"landscape", unit:"mm", format:"a4" });
-  const lista = $("pLista").checked;
+  const lista = $("pLista").checked, graf = $("pGraf").checked;
   addMapa(pdf, list, true);
-  addSection(pdf, list, "Compilado de Prenhez", subtitle(), false, { cat:true, lista });
+  addSection(pdf, list, "Compilado de Prenhez", subtitle(), false, { cat:true, lista, graf: graf ? ["c1","c3","c4","c5"] : null });
   // seções por categoria só das que têm diagnóstico gestacional (garrotes, bezerros etc. ficam de fora)
   const cats = [...new Set(list.filter(a=>a.dg).map(a=>a.cat))].sort();
-  if (cats.length > 1) cats.forEach(c => addSection(pdf, list.filter(a=>a.cat===c), "Categoria: " + c, subtitle(), false, { lista }));
+  if (cats.length > 1) cats.forEach(c => addSection(pdf, list.filter(a=>a.cat===c), "Categoria: " + c, subtitle(), false, { lista, graf: graf ? ["c1","c3","c5"] : null, wide:"c5" }));
   pageNumbers(pdf);
   pdf.save("compilado-geral.pdf");
 };
