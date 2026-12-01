@@ -80,9 +80,7 @@ label{font-size:12px;color:var(--mut);display:block;margin-bottom:4px}
     <input type="file" id="file" accept=".xlsx,.xls,.csv" class="hide">
     <button class="btn" id="btnImport">Importar planilha</button>
     <button class="btn sec" id="btnSave" disabled>Salvar no Firebase</button>
-    <button class="btn sec" id="btnPdf" disabled>Gerar PDF (filtros atuais)</button>
-    <button class="btn sec" id="btnPdfCat" disabled>PDF por categoria</button>
-    <button class="btn sec" id="btnPdfMapa" disabled>PDF Mapa do gado</button>
+    <button class="btn sec" id="btnPdf" disabled>Gerar PDF completo</button>
     <button class="btn sec" id="btnOut">Sair</button>
   </div>
 </header>
@@ -297,7 +295,7 @@ $("file").onchange = async e => {
     const aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header:1, defval:"", raw:true });
     fileName = f.name;
     showDash(parseSheet(aoa), fileName);
-    $("btnSave").disabled = false; $("btnPdf").disabled = false; $("btnPdfCat").disabled = false; $("btnPdfMapa").disabled = false;
+    $("btnSave").disabled = false; $("btnPdf").disabled = false;
   } catch(err){ alert(err.message || err); }
   bt.disabled = false; bt.textContent = "Importar planilha";
 };
@@ -529,7 +527,7 @@ async function loadHist(){
             id:a.i, brinco:a.b, cat:a.c, raca:a.r, local:a.l, dg:a.d, pren:a.d==="IATF"||a.d==="Touro", ig:a.g ?? null, n:a.n ?? null, sexo:a.s || sexByCat(a.c), idade:null })));
           fileName = x.arquivo || "";
           showDash(list, fileName);
-          $("btnPdf").disabled = false; $("btnPdfCat").disabled = false; $("btnPdfMapa").disabled = false; $("btnSave").disabled = true;
+          $("btnPdf").disabled = false; $("btnSave").disabled = true;
         } catch(e){ alert("Erro ao abrir: " + e.message); }
         bt.disabled = false;
       };
@@ -549,14 +547,14 @@ function kpiTables(pdf, y, s){
   return pdf.lastAutoTable.finalY;
 }
 function block(pdf, y, ttl, head, body, extra = {}){
-  if (y > 235) { pdf.addPage(); y = 16; }
+  if (y > 235) { pdf.addPage("a4", "portrait"); y = 16; }
   pdf.setFontSize(12); pdf.setTextColor(0); pdf.text(ttl, 14, y);
   pdf.autoTable({ startY:y + 3, head:[head], body, headStyles:{ fillColor:GREEN }, ...extra });
   return pdf.lastAutoTable.finalY + 10;
 }
 function addSection(pdf, list, ttl, sub, first, opts = {}){
+  if (!first) pdf.addPage("a4", "portrait");
   const s = stats(list), W = pdf.internal.pageSize.getWidth();
-  if (!first) pdf.addPage();
   pdf.setFontSize(18); pdf.setTextColor(0); pdf.text(ttl, 14, 16);
   pdf.setFontSize(9); pdf.setTextColor(110);
   const lines = pdf.splitTextToSize(sub, W - 28); pdf.text(lines, 14, 22);
@@ -571,40 +569,20 @@ function addSection(pdf, list, ttl, sub, first, opts = {}){
   }
 }
 function pageNumbers(pdf){
-  const n = pdf.getNumberOfPages(), W = pdf.internal.pageSize.getWidth(), H = pdf.internal.pageSize.getHeight();
+  const n = pdf.getNumberOfPages();
   for (let i = 1; i <= n; i++){
-    pdf.setPage(i); pdf.setFontSize(8); pdf.setTextColor(130);
+    pdf.setPage(i);
+    const W = pdf.internal.pageSize.getWidth(), H = pdf.internal.pageSize.getHeight();
+    pdf.setFontSize(8); pdf.setTextColor(130);
     pdf.text("AIMEX SOFTWARE AGRO", 14, H-8);
     pdf.text(`Página ${i}/${n}`, W-14, H-8, { align:"right" });
   }
 }
 const subtitle = () => `${fileName ? "Origem: " + fileName + " · " : ""}Gerado em ${new Date().toLocaleDateString("pt-BR")}\n${filterText()}`;
 
-$("btnPdf").onclick = () => {
-  const list = filtered();
-  if (!list.length) return alert("Nenhum animal nos filtros atuais.");
-  const pdf = new window.jspdf.jsPDF({ unit:"mm", format:"a4" });
-  addSection(pdf, list, "Compilado de Prenhez", subtitle(), true, { cat:true, lista:$("pLista").checked });
-  pageNumbers(pdf);
-  pdf.save("compilado-prenhez.pdf");
-};
-$("btnPdfCat").onclick = () => {
-  const list = filtered();
-  if (!list.length) return alert("Nenhum animal nos filtros atuais.");
-  const pdf = new window.jspdf.jsPDF({ unit:"mm", format:"a4" });
-  const lista = $("pLista").checked;
-  addSection(pdf, list, "Compilado Geral", subtitle(), true, { cat:true, lista });
-  // só categorias que têm diagnóstico gestacional (garrotes, bezerros etc. ficam de fora)
-  const cats = [...new Set(list.filter(a=>a.dg).map(a=>a.cat))].sort();
-  cats.forEach(c => addSection(pdf, list.filter(a=>a.cat===c), "Categoria: " + c, subtitle(), false, { lista }));
-  pageNumbers(pdf);
-  pdf.save("compilado-prenhez-por-categoria.pdf");
-};
-$("btnPdfMapa").onclick = () => {
-  const list = filtered();
-  if (!list.length) return alert("Nenhum animal nos filtros atuais.");
+function addMapa(pdf, list, first){
   const d = mapaData(list);
-  const pdf = new window.jspdf.jsPDF({ orientation:"landscape", unit:"mm", format:"a4" });
+  if (!first) pdf.addPage("a4", "landscape");
   const W = pdf.internal.pageSize.getWidth(), H = pdf.internal.pageSize.getHeight();
   pdf.setFontSize(18); pdf.setTextColor(0); pdf.text("Mapa do gado", 14, 16);
   pdf.setFontSize(9); pdf.setTextColor(110);
@@ -630,15 +608,28 @@ $("btnPdfMapa").onclick = () => {
     headStyles:{ fillColor:GREEN }, columnStyles:cs, styles:{ fontSize:8, cellPadding:1 },
     didParseCell: h => { if (h.section === "head" && h.column.index > 0) h.cell.styles.halign = "right"; } });
   let y = pdf.lastAutoTable.finalY + 7;
-  if (y > H - 32) { pdf.addPage(); y = 16; }
+  if (y > H - 32) { pdf.addPage("a4", "landscape"); y = 16; }
   pdf.setFontSize(9); pdf.setTextColor(60); pdf.text("Como os animais foram contados", 14, y);
   pdf.setFontSize(8); pdf.setTextColor(110);
   [ "Idade em meses na data da posição: ano do brinco antigo (2 primeiros números) e mês de nascimento da coluna Mês.",
     "Touro: machos na categoria Touro, em qualquer idade. Vaca matriz: fêmeas acima de 36 meses na categoria Vaca.",
     "Local = coluna Local da planilha. Animais com brinco sem ano ficam em \"sem idade\"."
   ].forEach((t,i) => pdf.text("• " + t, 14, y + 5 + i * 4.5));
+}
+
+// um único PDF: Mapa do gado + compilado de prenhez + seções por categoria
+$("btnPdf").onclick = () => {
+  const list = filtered();
+  if (!list.length) return alert("Nenhum animal nos filtros atuais.");
+  const pdf = new window.jspdf.jsPDF({ orientation:"landscape", unit:"mm", format:"a4" });
+  const lista = $("pLista").checked;
+  addMapa(pdf, list, true);
+  addSection(pdf, list, "Compilado de Prenhez", subtitle(), false, { cat:true, lista });
+  // seções por categoria só das que têm diagnóstico gestacional (garrotes, bezerros etc. ficam de fora)
+  const cats = [...new Set(list.filter(a=>a.dg).map(a=>a.cat))].sort();
+  if (cats.length > 1) cats.forEach(c => addSection(pdf, list.filter(a=>a.cat===c), "Categoria: " + c, subtitle(), false, { lista }));
   pageNumbers(pdf);
-  pdf.save("mapa-do-gado.pdf");
+  pdf.save("compilado-geral.pdf");
 };
 </script>
 </body>
